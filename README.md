@@ -51,15 +51,37 @@ Per-minute and 503 errors are retried after 2, 4, 8 and 16 seconds. A daily quot
 the next model in `GEMINI_FALLBACK_MODELS` at once. Daily quotas reset at 00:00 Pacific Time.
 Exit codes: 0 ok, 1 error, 2 refused or bad input, 3 daily quota exhausted.
 
+## Web UI (Phase 2)
+
+Create the Desktop shortcut once, then double-click **BridgeHub**:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\create_shortcut.ps1
+```
+
+Or launch without a shortcut: `.\.venv\Scripts\pythonw.exe .\launch_bridgehub.pyw`.
+The server listens on `127.0.0.1` only (port `BRIDGEHUB_PORT`, default 8765), keeps running after
+the window closes, and stops with **Stop server**. Errors from a silent start go to `server.log`.
+It has no login: any program on this computer can use it, so do not forward or expose the port.
+
+The server rejects unknown `Host` and `Origin` headers. Notes are escaped on the server before
+they reach the page.
+
+## Phase 3 Roadmap (not configured yet)
+
+- Bearer-token auth (hook: `local_only` in `server.py`), then Tailscale with TLS for phone access
+- Android `share_target` in `manifest.json`, so YouTube's Share menu opens BridgeHub
+- An iOS Shortcut that posts a shared URL to `/api/brief`
+- A service worker, if offline reading of saved notes is wanted
+
 ## Tests
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-## Phase 2 Roadmap (ideas only)
+## Later ideas
 
-- Streamlit UI
 - ИКИ PDF search with Gemini File Search
 - Optional free overflow APIs (OpenRouter, Cloudflare, Groq)
 - Optional private lane with local Ollama and Gemma 4
