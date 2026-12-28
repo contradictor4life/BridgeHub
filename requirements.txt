@@ -4,4 +4,4 @@ pyperclip  # only needed for --copy
 pytest     # only needed for tests
 fastapi    # web UI
 uvicorn    # web UI
-httpx      # only needed for tests
+httpx      # Notebook push and tests

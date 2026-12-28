@@ -107,7 +107,44 @@ note starts a thread from the cached Markdown; the video is not analyzed again.
 Later option: for heavy repeated media turns, `previous_interaction_id` with `store=True` and the
 same model (column `chats.last_interaction_id`). It must not be mixed with `store=False`.
 
-## Phase 3B / Phase 4 (not built)
+## Study RAG (Phase 3B)
+
+The **Study RAG** tab indexes ИКИ PDFs, datasheets and notes in **one** Gemini File Search store
+(name saved in `<AI_BRAIN_DIR>\\file_search_store.json`). Documents are tagged with `category`
+(`iki`, `datasheet`, `note`), `filename` and `subject`, which the question filters use.
+
+- Takes `.pdf` (50 MB) and `.md .txt .csv .py .c .cpp .h .v .sv` (10 MB).
+- File Search is the only tool in a question request; it is never mixed with search or URL tools.
+- Answers list cited filenames, pages when given, and the retrieved chunk text. There are no
+  exact character positions.
+- Local copies are in `<AI_BRAIN_DIR>\\study`. **Delete** removes the document and its copy.
+- **Free tier:** uploads go to Google and may be used to improve its products. Public material
+  only, no NDA or company files.
+
+## Push to Gemini Notebook (optional)
+
+Push-only, through Google's official API (Public Preview): notes, chat handoffs, library files
+and public URLs, so you can use Audio Overview or Flashcards on your phone. It cannot query a
+notebook or generate audio, and it cannot delete what it pushed.
+
+It needs a personal Google account that has opened `notebook.google.com` once, a Cloud project
+and the gcloud CLI. It does not use `GEMINI_API_KEY`.
+
+```powershell
+winget install --id Google.CloudSDK
+```
+
+```powershell
+gcloud services enable notebook.googleapis.com --project=YOUR_PROJECT_ID
+```
+
+```powershell
+gcloud auth application-default login --scopes="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/notebook"
+```
+
+Then add `NOTEBOOK_GCP_PROJECT_ID=YOUR_PROJECT_ID` to `.env` and restart BridgeHub.
+
+## Phase 4 (not built)
 
 - Bearer-token auth (hook: `local_only` in `server.py`), then Tailscale with TLS for phone access
 - Android `share_target` in `manifest.json`, so YouTube's Share menu opens BridgeHub
@@ -122,8 +159,5 @@ same model (column `chats.last_interaction_id`). It must not be mixed with `stor
 
 ## Later ideas
 
-- Persistent RAG with Gemini File Search
-- ИКИ PDF search with Gemini File Search
 - Optional free overflow APIs (OpenRouter, Cloudflare, Groq)
 - Optional private lane with local Ollama and Gemma 4
-- Official write-only `notebook.googleapis.com` push

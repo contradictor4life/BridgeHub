@@ -54,6 +54,7 @@ function show(container, note) {
     }
   });
   container.querySelector(".discuss").addEventListener("click", () => discuss(note.video_id));
+  container.querySelector(".discuss").after(pushButton(() => ({ kind: "note", ref: note.video_id }), `Video note ${note.video_id}`));
   container.hidden = false;
 }
 
@@ -140,7 +141,7 @@ function listNotes() {
 
 async function tab(name) {
   document.body.classList.toggle("wide", name === "chat");
-  for (const other of ["chat", "new", "library"]) {
+  for (const other of ["chat", "new", "library", "study"]) {
     $(`view-${other}`).hidden = other !== name;
     $(`tab-${other}`).setAttribute("aria-selected", String(other === name));
   }

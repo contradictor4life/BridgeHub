@@ -20,6 +20,7 @@
     <button id="tab-chat" type="button" aria-selected="true">Chat</button>
     <button id="tab-new" type="button" aria-selected="false">New Brief</button>
     <button id="tab-library" type="button" aria-selected="false">Library</button>
+    <button id="tab-study" type="button" aria-selected="false">Study RAG</button>
   </nav>
 
   <main>
@@ -38,7 +39,7 @@
           <div id="thread-actions" class="actions" hidden>
             <button id="rename" type="button">Rename</button>
             <button id="delete" type="button">Delete</button>
-            <button id="export" type="button">Copy handoff</button>
+            <button id="export" type="button">Export for Claude</button>
             <button id="save-export" type="button">Save handoff</button>
           </div>
           <details id="seed" hidden><summary>Saved video note (untrusted)</summary><div class="markdown"></div></details>
@@ -102,7 +103,56 @@
       <ul id="notes"></ul>
       <article id="note" hidden></article>
     </section>
+
+    <section id="view-study" hidden>
+      <p class="notice banner">Free-tier File Search uploads go to Google and may be used to improve Google products. Public ИКИ PDFs and datasheets only, no NDA or company files.</p>
+      <form id="study-form">
+        <h2>Add a document</h2>
+        <input id="study-file" type="file" required accept=".pdf,.md,.txt,.py,.c,.cpp,.h,.v,.sv,.csv" aria-label="Document">
+        <div class="row two">
+          <label>Category <select id="category"></select></label>
+          <label>Subject <input id="subject" maxlength="80" placeholder="e.g. Computer Vision"></label>
+        </div>
+        <button id="index" type="submit">Upload and index</button>
+      </form>
+      <form id="ask-form">
+        <h2>Ask the library</h2>
+        <textarea id="question" rows="3" required aria-label="Question" placeholder="What is the dropout voltage of...?"></textarea>
+        <div class="row">
+          <label>Model <select id="study-model"></select></label>
+          <label>Category <select id="filter-category"><option value="">all</option></select></label>
+          <label>Subject <input id="filter-subject" maxlength="80" placeholder="any"></label>
+        </div>
+        <button id="ask" type="submit">Ask</button>
+      </form>
+      <p id="study-status" role="status" aria-live="polite"></p>
+      <article id="answer" hidden>
+        <div id="answer-body" class="markdown"></div>
+        <h3>Sources</h3>
+        <p class="hint">File Search returns chunks of text, not exact character positions.</p>
+        <p id="no-sources" class="hint" hidden>No sources were cited. Treat the answer as unverified.</p>
+        <ol id="sources"></ol>
+        <div id="answer-actions" class="actions"><button id="copy-cited" type="button">Copy cited answer for Claude</button></div>
+      </article>
+      <h2>Indexed documents</h2>
+      <ul id="documents"></ul>
+      <h2>Push a URL to Gemini Notebook</h2>
+      <p class="hint" id="push-hint">Push-only, so you can tap Audio Overview or Flashcards on your phone. The API cannot query or generate audio yet.</p>
+      <div id="url-push" class="actions"><input id="push-url" type="url" placeholder="https://..." aria-label="URL to push"></div>
+    </section>
   </main>
+
+  <dialog id="push-dialog">
+    <form id="push-form">
+      <strong>Push to Gemini Notebook</strong>
+      <p id="push-label" class="meta"></p>
+      <label>Notebook <select id="push-notebook"><option value="">New notebook…</option></select></label>
+      <label>New notebook title <input id="push-new" maxlength="500"></label>
+      <p class="hint">Push-only: the content goes to your Google account. The API cannot query or generate audio yet.</p>
+      <p id="push-status" role="status"></p>
+      <div class="actions"><button id="push-close" type="button">Close</button><button id="push-go" type="submit">Push</button></div>
+    </form>
+  </dialog>
 
   <template id="note-template">
     <p class="meta"></p>
@@ -112,5 +162,6 @@
   </template>
   <script src="/app.js"></script>
   <script src="/chat.js"></script>
+  <script src="/study.js"></script>
 </body>
 </html>

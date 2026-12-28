@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS files (
     message_id INTEGER, name TEXT NOT NULL, mime_type TEXT NOT NULL, kind TEXT NOT NULL,
     local_copy_path TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
     remote_name TEXT, file_uri TEXT, uploaded_at TEXT, expires_at TEXT);
+CREATE TABLE IF NOT EXISTS study_docs (
+    document_name TEXT PRIMARY KEY, filename TEXT NOT NULL, category TEXT NOT NULL,
+    subject TEXT NOT NULL, sha256 TEXT NOT NULL, local_copy_path TEXT NOT NULL,
+    created_at TEXT NOT NULL);
 """
 
 
@@ -277,21 +281,25 @@ def expired(row) -> bool:
     return utcnow() >= dt.datetime.fromisoformat(row["expires_at"]) - dt.timedelta(minutes=5)
 
 
+def with_retry(call, sleep=time.sleep):
+    """Back off on rate limits and server errors from the Files and File Search APIs."""
+    for delay in (*yt_brief.RETRY_DELAYS, None):
+        try:
+            return call()
+        except Exception as error:
+            if getattr(error, "code", None) not in (429, 500, 502, 503, 504) or delay is None:
+                raise
+            sleep(delay)
+
+
 def upload(client, row, sleep=time.sleep) -> dict:
     """Upload to the Files API and wait until the file is ACTIVE."""
     path = Path(row["local_copy_path"])
     if not path.is_file():
         raise Stop(f"The local copy of {row['name']} is missing. Attach it again.", 2)
     try:
-        for delay in (*yt_brief.RETRY_DELAYS, None):
-            try:
-                remote = client.files.upload(
-                    file=str(path), config={"mime_type": row["mime_type"], "display_name": row["name"]})
-                break
-            except Exception as error:
-                if getattr(error, "code", None) not in (429, 500, 502, 503, 504) or delay is None:
-                    raise
-                sleep(delay)
+        remote = with_retry(lambda: client.files.upload(
+            file=str(path), config={"mime_type": row["mime_type"], "display_name": row["name"]}), sleep)
         waited = 0
         while (state := str(getattr(remote.state, "name", remote.state))) != "ACTIVE":
             if state == "FAILED" or waited >= FILE_WAIT_SECONDS:
@@ -409,8 +417,8 @@ def send(chat_id: int, text: str, *, model: str = "", thinking: str = "low", ski
     """Send one turn. A failed turn saves nothing, so it can simply be sent again."""
     if private:
         raise Stop(yt_brief.PRIVATE_REFUSAL, 2, "private")
-    text = text.strip()
-    if not text:
+    text = text.strip("\r\n").rstrip()  # keeps the indentation of pasted code and logs
+    if not text.strip():
         raise Stop("The message is empty.", 2)
     allowed = models()
     model = model or allowed[0]
@@ -538,12 +546,39 @@ def remember(text: str) -> str:
     return bullet
 
 
+def note_findings(note: str) -> dict[str, str]:
+    """Split a video note's section 4 into confirmed, inferred and unknown items, verbatim."""
+    found = {"confirmed": [], "inferred": [], "unknown": []}
+    section = re.search(r"^## 4\..*?$(.*?)(?=^## |\Z)", note, re.M | re.S)
+    if section:
+        key = "unknown"  # text before any sub-heading is not treated as confirmed
+        for line in section[1].splitlines():
+            heading = re.match(r"\s*(?:\*\*|###\s*)(explicit|inferred|open unknown)", line, re.I)
+            if heading:
+                key = {"explicit": "confirmed", "inferred": "inferred"}.get(heading[1].lower(), "unknown")
+            elif line.strip():
+                found[key].append(line.rstrip())
+    return {k: "\n".join(v) for k, v in found.items()}
+
+
 def export_markdown(chat_id: int) -> str:
-    """The thread verbatim as a Claude handoff. No model call."""
+    """The thread verbatim as a Claude handoff. No model call, so nothing is paraphrased."""
     thread = get_thread(chat_id)
+    findings = note_findings(thread["seed"] or "")
     parts = [yt_brief.WARNING_HEADER, f"# Claude handoff: {thread['title']}"]
     if thread["video_id"]:
         parts.append(f"- Source video: https://www.youtube.com/watch?v={thread['video_id']}")
+    parts += [
+        "## Confirmed facts",
+        findings["confirmed"] or "None recorded. Verify anything below before relying on it.",
+        "## Inferred (unverified)",
+        "\n".join(filter(None, [
+            findings["inferred"],
+            "* Every Assistant message in the conversation below is model output, not a confirmed fact.",
+        ])),
+        "## Open unknowns",
+        findings["unknown"] or "None recorded.",
+    ]
     if thread["seed"]:
         parts += ["## Saved video note", thread["seed"].strip()]
     parts.append("## Conversation")

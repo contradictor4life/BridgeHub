@@ -47,6 +47,16 @@ def payload(chat_id: int) -> dict:
     return thread
 
 
+async def read_body(request: Request, limit: int) -> bytes:
+    """A raw upload body with a size cap, so no multipart dependency is needed."""
+    data = bytearray()
+    async for block in request.stream():
+        data += block
+        if len(data) > limit:
+            raise yt_brief.Stop(f"The file is over {limit // 1024 // 1024} MB.", 2)
+    return bytes(data)
+
+
 def create_router(client, busy, poll_window) -> APIRouter:
     """`busy` is shared with /api/brief: one model request at a time."""
     router = APIRouter(prefix="/api")
@@ -118,12 +128,8 @@ def create_router(client, busy, poll_window) -> APIRouter:
             raise yt_brief.Stop(yt_brief.PRIVATE_REFUSAL, 2, "private")
         yt_brief.load_env()
         chat.check_name(name)
-        data = bytearray()
-        async for block in request.stream():  # raw body, so no multipart dependency
-            data += block
-            if len(data) > chat.MAX_UPLOAD:
-                raise yt_brief.Stop("The file is over 50 MB.", 2)
-        return await run_in_threadpool(chat.add_file, chat_id, name, bytes(data))
+        data = await read_body(request, chat.MAX_UPLOAD)
+        return await run_in_threadpool(chat.add_file, chat_id, name, data)
 
     @router.delete("/chats/{chat_id}/files/{file_id}")
     def detach(chat_id: int, file_id: str):

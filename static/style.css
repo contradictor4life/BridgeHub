@@ -49,3 +49,17 @@ textarea { font: inherit; color: inherit; width: 100%; resize: vertical; border:
   .chat-layout { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 1rem; align-items: start; }
   #drawer { display: block; }
 }
+input:not([type=checkbox]) { max-width: 100%; }
+.row input { width: 100%; }
+.row.two { grid-template-columns: repeat(2, 1fr); }
+nav button { padding-inline: .25rem; }
+h2 { font-size: 1.05rem; margin: 1.25rem 0 0; }
+#documents { list-style: none; padding: 0; }
+#documents li { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .75rem; margin-bottom: .5rem; overflow-wrap: anywhere; }
+#url-push input { flex: 1; min-width: 12rem; }
+button:disabled.push { cursor: help; }
+dialog { color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; width: min(28rem, 92vw); }
+@media (max-width: 30rem) {
+  #composer .row, #ask-form .row { grid-template-columns: 1fr 1fr; }
+  #composer .row label:first-child, #ask-form .row label:first-child { grid-column: 1 / -1; }
+}

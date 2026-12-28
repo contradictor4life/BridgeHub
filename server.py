@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 import yt_brief
 from chat_api import create_router
 from render import render
+from study_api import create_router as create_study_router
 
 HOST = "127.0.0.1"  # never 0.0.0.0: there is no authentication
 DEFAULT_PORT = 8765
@@ -24,7 +25,8 @@ POLL_WINDOW = 20  # seconds one request waits; the page asks again, which resume
 STATIC = Path(__file__).with_name("static")
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 ERROR_STATUS = {"private": 403, "daily_quota": 429, "rate_limit": 429, "overloaded": 503,
-                "not_found": 404, "busy": 409, "expired": 409}
+                "not_found": 404, "busy": 409, "expired": 409,
+                "notebook_setup": 409}
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; "
                                "frame-ancestors 'none'; form-action 'self'",
@@ -86,7 +88,8 @@ def error(status: int, kind: str, message: str) -> JSONResponse:
     return JSONResponse({"kind": kind, "message": redact(message)}, status, SECURITY_HEADERS)
 
 
-def create_app(listen_port: int = DEFAULT_PORT, client=None, stop=None) -> FastAPI:
+def create_app(listen_port: int = DEFAULT_PORT, client=None, stop=None,
+               notebook_transport=None) -> FastAPI:
     """`client` and `stop` are injected by tests and by main()."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     hosts = {f"127.0.0.1:{listen_port}", f"localhost:{listen_port}"}
@@ -115,6 +118,7 @@ def create_app(listen_port: int = DEFAULT_PORT, client=None, stop=None) -> FastA
         return error(status, stopped.kind, str(stopped))
 
     app.include_router(create_router(client, busy, lambda: POLL_WINDOW))
+    app.include_router(create_study_router(client, busy, notebook_transport))
 
     @app.get("/api/health")
     def health():
