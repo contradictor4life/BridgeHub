@@ -83,7 +83,31 @@ It has no login: any program on this computer can use it, so do not forward or e
 The server rejects unknown `Host` and `Origin` headers. Notes are escaped on the server before
 they reach the page.
 
-## Phase 3 Roadmap (not configured yet)
+## Chat and files (Phase 3A)
+
+The **Chat** tab keeps threads in `<AI_BRAIN_DIR>\bridgehub.db`. **Discuss this video** on a saved
+note starts a thread from the cached Markdown; the video is not analyzed again.
+
+- **History:** every turn re-sends the thread with `store=False`, so you can change model mid-chat.
+  Thinking steps go back only to the model that produced them. Long threads and large files are
+  re-sent each turn and use tokens each time.
+- **Models:** `BRIDGEHUB_CHAT_MODELS` (first is the default, `gemini-3.8-flash`). A daily-quota
+  error stops; set `BRIDGEHUB_CHAT_FALLBACKS` to switch models automatically.
+- **Files:** PDF (50 MB, 1,000 pages) and PNG/JPG/WebP go through the Files API **when you press
+  Send**, and Google keeps them 48 hours. After that you are asked before re-uploading. Text and
+  code files (`.md .txt .py .c .cpp .h .v .sv .csv`, 500 KB) are sent inline, not uploaded.
+  Local copies are in `<AI_BRAIN_DIR>\uploads` until you delete the chat.
+- **YouTube URL in a chat turn:** runs as a background job (`store=True`, deleted after the reply).
+  Later turns do not re-send the video.
+- **Context is opt-in:** AGENTS.md, memory.md and skills are sent only when selected.
+  **Remember this** appends one line to `memory.md` after you confirm the text.
+- **Handoff:** copy the thread verbatim, or save it as `notes\chat-<id>-<time>.md`.
+- **Free tier:** Google may use messages and uploads. No NDA or company files.
+
+Later option: for heavy repeated media turns, `previous_interaction_id` with `store=True` and the
+same model (column `chats.last_interaction_id`). It must not be mixed with `store=False`.
+
+## Phase 3B / Phase 4 (not built)
 
 - Bearer-token auth (hook: `local_only` in `server.py`), then Tailscale with TLS for phone access
 - Android `share_target` in `manifest.json`, so YouTube's Share menu opens BridgeHub
@@ -98,6 +122,7 @@ they reach the page.
 
 ## Later ideas
 
+- Persistent RAG with Gemini File Search
 - ИКИ PDF search with Gemini File Search
 - Optional free overflow APIs (OpenRouter, Cloudflare, Groq)
 - Optional private lane with local Ollama and Gemma 4

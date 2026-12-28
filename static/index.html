@@ -17,12 +17,59 @@
     <button id="stop" class="ghost" type="button">Stop server</button>
   </header>
   <nav>
-    <button id="tab-new" type="button" aria-selected="true">New Brief</button>
+    <button id="tab-chat" type="button" aria-selected="true">Chat</button>
+    <button id="tab-new" type="button" aria-selected="false">New Brief</button>
     <button id="tab-library" type="button" aria-selected="false">Library</button>
   </nav>
 
   <main>
-    <section id="view-new">
+    <section id="view-chat">
+      <div class="chat-bar">
+        <button id="drawer-toggle" type="button" aria-controls="drawer" aria-expanded="false">&#9776; Chats</button>
+        <strong id="chat-title"></strong>
+      </div>
+      <p class="notice banner">Free-tier messages and uploads may be used by Google. No NDA or company files.</p>
+      <div class="chat-layout">
+        <aside id="drawer">
+          <button id="new-chat" type="button">+ New chat</button>
+          <ul id="threads"></ul>
+        </aside>
+        <div class="thread">
+          <div id="thread-actions" class="actions" hidden>
+            <button id="rename" type="button">Rename</button>
+            <button id="delete" type="button">Delete</button>
+            <button id="export" type="button">Copy handoff</button>
+            <button id="save-export" type="button">Save handoff</button>
+          </div>
+          <details id="seed" hidden><summary>Saved video note (untrusted)</summary><div class="markdown"></div></details>
+          <div id="messages"></div>
+          <p id="tokens" class="hint"></p>
+          <p id="chat-status" role="status" aria-live="polite"></p>
+          <form id="composer">
+            <ul id="attachments"></ul>
+            <textarea id="text" rows="3" placeholder="Ask about your build..." aria-label="Message"></textarea>
+            <div class="row">
+              <label>Model <select id="model"></select></label>
+              <label>Thinking
+                <select id="chat-thinking"><option value="low" selected>low</option><option value="medium">medium</option><option value="high">high</option></select>
+              </label>
+              <label>Skill <select id="skill"><option value="">none</option></select></label>
+            </div>
+            <label class="check"><input id="chat-agents" type="checkbox"> Include AGENTS.md <small>(sent to Google free tier)</small></label>
+            <label class="check"><input id="chat-memory" type="checkbox"> Include memory.md <small>(sent to Google free tier)</small></label>
+            <input id="video" type="url" inputmode="url" placeholder="Optional public YouTube URL" aria-label="YouTube URL">
+            <input id="file" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.md,.txt,.py,.c,.cpp,.h,.v,.sv,.csv" hidden>
+            <div class="actions">
+              <button id="attach" type="button" title="Free-tier uploads may be used by Google. No NDA or company files.">Attach files</button>
+              <button id="remember" type="button">Remember this</button>
+              <button id="send" type="submit">Send</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-new" hidden>
       <p class="notice">Public videos only. Free-tier data may be used to improve Google products.</p>
       <form id="form">
         <label>YouTube URL
@@ -60,8 +107,10 @@
   <template id="note-template">
     <p class="meta"></p>
     <button type="button" class="copy">Copy handoff</button>
+    <button type="button" class="discuss">Discuss this video</button>
     <div class="markdown"></div>
   </template>
   <script src="/app.js"></script>
+  <script src="/chat.js"></script>
 </body>
 </html>

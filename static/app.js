@@ -53,6 +53,7 @@ function show(container, note) {
       copy.textContent = "Copy failed";
     }
   });
+  container.querySelector(".discuss").addEventListener("click", () => discuss(note.video_id));
   container.hidden = false;
 }
 
@@ -138,7 +139,8 @@ function listNotes() {
 }
 
 async function tab(name) {
-  for (const other of ["new", "library"]) {
+  document.body.classList.toggle("wide", name === "chat");
+  for (const other of ["chat", "new", "library"]) {
     $(`view-${other}`).hidden = other !== name;
     $(`tab-${other}`).setAttribute("aria-selected", String(other === name));
   }
@@ -155,6 +157,7 @@ async function tab(name) {
 $("form").addEventListener("submit", submit);
 $("res").addEventListener("change", () => { $("high-note").hidden = $("res").value !== "high"; });
 $("search").addEventListener("input", listNotes);
+$("tab-chat").addEventListener("click", () => tab("chat"));
 $("tab-new").addEventListener("click", () => tab("new"));
 $("tab-library").addEventListener("click", () => tab("library"));
 $("stop").addEventListener("click", async () => {

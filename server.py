@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import yt_brief
+from chat_api import create_router
 from render import render
 
 HOST = "127.0.0.1"  # never 0.0.0.0: there is no authentication
@@ -22,7 +23,8 @@ DEFAULT_PORT = 8765
 POLL_WINDOW = 20  # seconds one request waits; the page asks again, which resumes the job
 STATIC = Path(__file__).with_name("static")
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
-ERROR_STATUS = {"private": 403, "daily_quota": 429, "rate_limit": 429, "overloaded": 503}
+ERROR_STATUS = {"private": 403, "daily_quota": 429, "rate_limit": 429, "overloaded": 503,
+                "not_found": 404, "busy": 409, "expired": 409}
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; "
                                "frame-ancestors 'none'; form-action 'self'",
@@ -106,6 +108,13 @@ def create_app(listen_port: int = DEFAULT_PORT, client=None, stop=None) -> FastA
         response = await call_next(request)
         response.headers.update(SECURITY_HEADERS)
         return response
+
+    @app.exception_handler(yt_brief.Stop)
+    def stopped_cleanly(request: Request, stopped: yt_brief.Stop):
+        status = ERROR_STATUS.get(stopped.kind, 400 if stopped.code == 2 else 502)
+        return error(status, stopped.kind, str(stopped))
+
+    app.include_router(create_router(client, busy, lambda: POLL_WINDOW))
 
     @app.get("/api/health")
     def health():

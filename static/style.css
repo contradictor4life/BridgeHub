@@ -29,3 +29,23 @@ article { border-top: 1px solid var(--line); margin-top: 1rem; overflow-wrap: an
 blockquote { margin: 0; padding: .1rem .75rem; border-left: 4px solid var(--bad); background: var(--card); }
 pre { background: var(--card); padding: .75rem; border-radius: 8px; white-space: pre-wrap; }
 code { font-family: Consolas, ui-monospace, monospace; font-size: .9em; }
+body.wide { max-width: 72rem; }
+textarea { font: inherit; color: inherit; width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: .5rem .75rem; }
+.row label { min-width: 0; }
+.chat-bar, .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.banner { border: 1px solid var(--line); border-radius: 8px; padding: .4rem .75rem; }
+#composer input[type=url] { width: 100%; }
+#threads, #attachments { list-style: none; padding: 0; margin: .5rem 0; }
+#threads button { width: 100%; text-align: left; margin-bottom: .35rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#threads button[aria-current=true] { border-color: var(--accent); }
+#drawer { display: none; }
+#drawer.open { display: block; }
+.message { border: 1px solid var(--line); border-radius: 8px; padding: 0 .75rem .5rem; margin: .75rem 0; overflow-wrap: anywhere; }
+.message.user { background: var(--card); }
+#chat-status.error, #tokens.warn { color: var(--bad); }
+#send { margin-left: auto; background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (min-width: 56rem) {
+  #drawer-toggle { display: none; }
+  .chat-layout { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 1rem; align-items: start; }
+  #drawer { display: block; }
+}
