@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import os
 import re
 import sys
@@ -22,6 +23,13 @@ DEFAULT_FALLBACKS = "gemini-3.8-flash,gemini-3.6-flash"
 TOKEN_WINDOW = 1_000_000
 TOKEN_WARN_AT = 800_000
 RETRY_DELAYS = (2, 4, 8, 16)  # seconds; the last value is the cap
+HTTP_TIMEOUT_MS = 120_000  # per HTTP request; long analyses run as background jobs
+POLL_SECONDS = 10
+MAX_WAIT_SECONDS = 1800
+# Anything else (in_progress, queued, a status added later) means "keep polling".
+TERMINAL = ("completed", "failed", "cancelled", "incomplete", "budget_exceeded",
+            "requires_action", "requires_continuation")
+clock = time.monotonic  # replaced in tests
 SKILL_NAME = "youtube-brief"
 PRIVATE_REFUSAL = "--private: refusing to send private input to a free-tier cloud API."
 
@@ -139,7 +147,7 @@ def make_client(api_key: str, base_url: str | None = None):
 
     # attempts=1 turns off the SDK's own retries, which would also retry a daily-quota 429.
     options = types.HttpOptions(
-        retry_options=types.HttpRetryOptions(attempts=1), timeout=600_000, base_url=base_url
+        retry_options=types.HttpRetryOptions(attempts=1), timeout=HTTP_TIMEOUT_MS, base_url=base_url
     )
     return genai.Client(api_key=api_key, vertexai=False, http_options=options)
 
@@ -230,6 +238,13 @@ def copy_handoff(note: str) -> None:
     print("Copied the handoff." if found else "No handoff section; copied the whole note.", file=sys.stderr)
 
 
+def positive(text: str) -> int:
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return value
+
+
 def parse_args(argv):
     p = argparse.ArgumentParser(
         description="Cache engineering notes for a public YouTube video using Gemini.",
@@ -244,6 +259,10 @@ def parse_args(argv):
     p.add_argument("--copy", action="store_true", help="copy the Claude handoff to the clipboard")
     p.add_argument("--include-agents", action="store_true", help="also send AGENTS.md")
     p.add_argument("--include-memory", action="store_true", help="also send memory.md")
+    p.add_argument("--max-wait", type=positive, default=MAX_WAIT_SECONDS, metavar="SECONDS",
+                   help=f"stop waiting after this long (default: {MAX_WAIT_SECONDS}); the job is kept")
+    p.add_argument("--sync", action="store_true",
+                   help="one blocking request with store=False, for short videos")
     p.add_argument("--init-brain", action="store_true", help="create the starter AI_Brain files")
     p.add_argument("--private", action="store_true", help="mark input as private: nothing is sent")
     args = p.parse_args(argv)
@@ -254,6 +273,72 @@ def parse_args(argv):
 
 def load_env() -> None:
     load_dotenv(Path(__file__).with_name(".env"), encoding="utf-8-sig")
+
+
+def discard(client, job_id: str) -> None:
+    """Best effort: remove the stored interaction from Google's servers."""
+    try:
+        client.interactions.delete(job_id)
+    except Exception as error:
+        print(
+            f"Could not delete the stored interaction ({type(error).__name__}). "
+            "Free-tier storage expires after 1 day.",
+            file=sys.stderr,
+        )
+
+
+def read_pending(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    try:
+        job = json.loads(path.read_text(encoding="utf-8-sig"))
+        if all(isinstance(job[k], str) for k in ("interaction_id", "model", "res", "mode", "thinking")):
+            return job
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise Stop(f"{path} is damaged. Delete it, or use --force to start again.")
+
+
+def wait_for(client, job_id: str, interaction, pending_path: Path, max_wait: int, sleep):
+    """Poll a background job until it finishes. Checking a job spends no analysis quota."""
+    start = clock()
+    pause = interaction is not None  # a resumed job is checked at once
+    while True:
+        if interaction is not None and interaction.status in TERMINAL:
+            return interaction
+        waited = clock() - start
+        if interaction is not None:
+            print(f"{interaction.status}: {waited:.0f}s elapsed", file=sys.stderr)
+        if waited >= max_wait:
+            raise Stop(
+                f"Still running after {waited:.0f}s. The job was kept; "
+                "run the same URL again to resume it without a new request.",
+                4,
+                "still_running",
+            )
+        if pause:
+            sleep(min(POLL_SECONDS, max_wait - waited))
+        pause = True
+        try:
+            interaction = client.interactions.get(job_id)
+        except Exception as error:
+            if getattr(error, "status_code", None) == 404:
+                pending_path.unlink(missing_ok=True)
+                raise Stop(
+                    "The saved job no longer exists on the server (expired or deleted). "
+                    "Run the URL again to start a new one.",
+                    kind="gone",
+                ) from None
+            # Unlike a create call, repeating a status check is free, so timeouts are retried.
+            retryable = (
+                getattr(error, "status_code", None) == 429
+                or classify(error) == "retry"
+                or type(error).__name__ == "APITimeoutError"
+            )
+            if not retryable:
+                raise Stop(f"Could not check the job; it was kept. {type(error).__name__}: {error}") from None
+            print(f"Status check failed ({type(error).__name__}); will try again.", file=sys.stderr)
+            interaction = None
 
 
 def brain_dir() -> Path:
@@ -279,6 +364,8 @@ def brief(
     include_agents: bool = False,
     include_memory: bool = False,
     private: bool = False,
+    sync: bool = False,
+    max_wait: int = MAX_WAIT_SECONDS,
     client=None,
     sleep=time.sleep,
 ) -> Result:
@@ -291,7 +378,9 @@ def brief(
     video_id = extract_video_id(url)
     url = f"https://www.youtube.com/watch?v={video_id}"
     note_path = brain / "notes" / f"{video_id}.md"
-    if note_path.exists() and not force:
+    pending_path = note_path.with_suffix(".pending.json")
+    job = None if force else read_pending(pending_path)
+    if job is None and not force and note_path.exists():
         print(f"Cache hit: {note_path} (use --force to analyze again)", file=sys.stderr)
         return Result(video_id, note_path, note_path.read_text(encoding="utf-8-sig"), True)
 
@@ -300,41 +389,95 @@ def brief(
         if not api_key:
             raise Stop("GEMINI_API_KEY is not set. Copy .env.example to .env and add it.")
         client = make_client(api_key)
-    init_brain(brain)
 
-    fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", DEFAULT_FALLBACKS)
-    first = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
-    models = list(dict.fromkeys(m.strip() for m in [first, *fallbacks.split(",")] if m.strip()))
-    video = {
-        "type": "video",
-        "uri": url,
-        "resolution": res,
-        "processing": {"type": "static"} if mode == "static" else "auto",
-    }
-    request = {
-        "input": [video, {"type": "text", "text": "Write the engineering notes for this video."}],
-        "system_instruction": system_instruction(brain, include_agents, include_memory),
-        "generation_config": {"thinking_level": thinking},
-        "store": False,
-    }
-    model, interaction = generate(client, models, request, sleep)
-    usage = report_usage(interaction.usage)
+    if force and pending_path.exists():
+        try:
+            old = read_pending(pending_path)["interaction_id"]
+        except Stop:
+            old = None
+        if old:
+            try:
+                client.interactions.cancel(old)
+            except Exception as error:  # it may have finished already
+                print(f"Could not cancel the old job ({type(error).__name__}).", file=sys.stderr)
+            discard(client, old)
+        pending_path.unlink(missing_ok=True)
+
+    if job:
+        job_id, interaction, background = job["interaction_id"], None, True
+        model, mode, res, thinking = (job[k] for k in ("model", "mode", "res", "thinking"))
+        print(
+            f"Resuming the job started {job.get('started_at', 'earlier')} "
+            f"(mode={mode}, res={res}, thinking={thinking}); no new request.",
+            file=sys.stderr,
+        )
+    else:
+        init_brain(brain)
+        background = not sync
+        fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", DEFAULT_FALLBACKS)
+        first = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
+        models = list(dict.fromkeys(m.strip() for m in [first, *fallbacks.split(",")] if m.strip()))
+        video = {
+            "type": "video",
+            "uri": url,
+            "resolution": res,
+            "processing": {"type": "static"} if mode == "static" else "auto",
+        }
+        request = {
+            "input": [video, {"type": "text", "text": "Write the engineering notes for this video."}],
+            "system_instruction": system_instruction(brain, include_agents, include_memory),
+            "generation_config": {"thinking_level": thinking},
+            # The API rejects background=True with store=False, so stored jobs are deleted after saving.
+            "store": background,
+        }
+        if background:
+            request["background"] = True
+        else:
+            request["timeout"] = max_wait  # seconds (HttpOptions above uses milliseconds)
+        model, interaction = generate(client, models, request, sleep)
+        job_id = getattr(interaction, "id", None) if background else None
+        if job_id:
+            record = {
+                "video_id": video_id, "interaction_id": job_id, "model": model, "res": res,
+                "mode": mode, "thinking": thinking,
+                "started_at": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}",
+            }
+            write_atomic(pending_path, json.dumps(record, indent=2))
+
+    if background and job_id:
+        interaction = wait_for(client, job_id, interaction, pending_path, max_wait, sleep)
+
+    def finished() -> None:
+        pending_path.unlink(missing_ok=True)
+        if job_id:
+            discard(client, job_id)
+
+    if interaction.status in ("failed", "cancelled"):
+        detail = str(getattr(interaction, "errors", None) or "no details")
+        finished()
+        if "quota_exceeded" in detail.lower():
+            raise Stop(f"Daily quota exhausted. It resets at 00:00 Pacific Time. {detail}", 3, "daily_quota")
+        raise Stop(f"The job {interaction.status}: {detail}")
+
     output = (interaction.output_text or "").strip()
     if not output:
+        finished()
         raise Stop(f"Empty response (status: {interaction.status}); nothing was saved.")
     note = (
         f"{WARNING_HEADER}\n\n"
         f"- Source: {url}\n"
         f"- Model: {model} (mode={mode}, res={res}, thinking={thinking})\n"
         f"- Created: {dt.datetime.now():%Y-%m-%d %H:%M}\n"
-        f"- Tokens: {usage}\n\n{output}\n"
+        f"- Tokens: {report_usage(interaction.usage)}\n\n{output}\n"
     )
     if interaction.status != "completed":
         partial = note_path.with_suffix(".partial.md")
         write_atomic(partial, note)
+        finished()
         raise Stop(f"Response status is '{interaction.status}'. Saved to {partial}, not cached.")
     write_atomic(note_path, note)
     print(f"Saved: {note_path}", file=sys.stderr)
+    finished()  # only after the note is safely on disk
     return Result(video_id, note_path, note, False)
 
 
@@ -351,7 +494,8 @@ def run(args, client, sleep) -> None:
     result = brief(
         args.url, model=args.model, mode=args.mode, res=args.res, thinking=args.thinking,
         force=args.force, include_agents=args.include_agents,
-        include_memory=args.include_memory, client=client, sleep=sleep,
+        include_memory=args.include_memory, sync=args.sync, max_wait=args.max_wait,
+        client=client, sleep=sleep,
     )
     print(result.note)
     if args.copy:
@@ -367,6 +511,9 @@ def main(argv=None, client=None, sleep=time.sleep) -> int:
     except Stop as stop:
         print(stop, file=sys.stderr)
         return stop.code
+    except KeyboardInterrupt:
+        print("Interrupted. A started job is kept: run the same URL again to resume.", file=sys.stderr)
+        return 1
     except OSError as error:
         print(f"File error: {error}", file=sys.stderr)
         return 1

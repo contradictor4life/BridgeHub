@@ -1,6 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 let notes = [];
+const MAX_WAIT_MS = 30 * 60 * 1000;
 
 async function api(path, options) {
   let response;
@@ -78,6 +79,15 @@ async function submit(event) {
         return;
       }
       data = await post("/api/brief", { ...body, confirm_overwrite: true });
+    }
+    // Each follow-up resumes the same job (force off), so it spends no extra quota.
+    while (data.kind === "pending") {
+      if (Date.now() - started > MAX_WAIT_MS) {
+        status("Still running after 30 minutes. Submit the same URL later to resume; no new request is made.", true);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      data = await post("/api/brief", { ...body, force: false });
     }
     clearInterval(timer);
     const tokens = data.total_tokens != null ? `${data.total_tokens.toLocaleString()} tokens` : "token count unknown";

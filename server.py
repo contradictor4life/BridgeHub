@@ -19,6 +19,7 @@ from render import render
 
 HOST = "127.0.0.1"  # never 0.0.0.0: there is no authentication
 DEFAULT_PORT = 8765
+POLL_WINDOW = 20  # seconds one request waits; the page asks again, which resumes the job
 STATIC = Path(__file__).with_name("static")
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 ERROR_STATUS = {"private": 403, "daily_quota": 429, "rate_limit": 429, "overloaded": 503}
@@ -130,16 +131,19 @@ def create_app(listen_port: int = DEFAULT_PORT, client=None, stop=None) -> FastA
             yt_brief.load_env()
             video_id = yt_brief.extract_video_id(body.url)
             cached = yt_brief.brain_dir() / "notes" / f"{video_id}.md"
-            if body.force and cached.exists() and not body.confirm_overwrite:
+            pending = cached.with_suffix(".pending.json")
+            if body.force and (cached.exists() or pending.exists()) and not body.confirm_overwrite:
                 return error(409, "confirm_overwrite",
-                             f"A saved note for {video_id} exists and would be overwritten.")
+                             f"A saved note or running job for {video_id} exists and would be replaced.")
             result = yt_brief.brief(
                 body.url, res=body.res, mode=body.mode, thinking=body.thinking,
                 force=body.force, include_agents=body.include_agents,
-                include_memory=body.include_memory, client=client,
+                include_memory=body.include_memory, client=client, max_wait=POLL_WINDOW,
             )
             return {"cached": result.cached, **note_payload(result.video_id, result.note)}
         except yt_brief.Stop as stopped:
+            if stopped.kind == "still_running":
+                return JSONResponse({"kind": "pending"}, 202, SECURITY_HEADERS)
             status = ERROR_STATUS.get(stopped.kind, 400 if stopped.code == 2 else 502)
             return error(status, stopped.kind, str(stopped))
         except Exception as unexpected:  # keep details out of the response

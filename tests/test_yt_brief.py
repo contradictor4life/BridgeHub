@@ -97,7 +97,8 @@ def test_miss_writes_utf8_note_then_hits_cache_then_force(brain, capsys):
     assert "Робот с LM2596S-ADJ, 3.3 V, GPIO21" in content
 
     request = client.calls[0]
-    assert request["store"] is False and request["model"] == "gemini-helium"
+    assert request["store"] is True and request["background"] is True  # background needs store
+    assert request["model"] == "gemini-helium"
     assert request["generation_config"] == {"thinking_level": "low"}
     assert request["input"][0] == {
         "type": "video", "uri": f"https://www.youtube.com/watch?v={VID}",

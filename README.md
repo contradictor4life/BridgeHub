@@ -45,11 +45,27 @@ A video can contain text aimed at an AI. Every note starts with a warning; treat
 data. Claude Code and Antigravity do not discover `C:\AI_Brain\skills` on their own, and this
 script does not link it.
 
+## Long videos (background jobs)
+
+By default the analysis runs as a background job on Google's side. BridgeHub checks it every
+10 seconds and each HTTP request is limited to 120 seconds, so long videos no longer depend on
+one long connection.
+
+- The job ID is saved to `notes\\<video_id>.pending.json`. If you stop, close the window or hit
+  `--max-wait` (default 1800 s, exit code 4), run the same URL again to resume without a new
+  request. `--force` cancels that job and starts another.
+- **Privacy:** background jobs require `store=True`, so Google stores the request and result,
+  including any `--include-agents` / `--include-memory` text. BridgeHub deletes the interaction
+  right after the note is saved. This is best effort; free-tier storage expires after 1 day.
+  If you never resume a job, it stays until it expires.
+- `--sync` makes one blocking request with `store=False`, as before. Use it for short videos.
+- `--mode auto` suits long talks; `static` stays the default.
+
 ## Quota behavior
 
 Per-minute and 503 errors are retried after 2, 4, 8 and 16 seconds. A daily quota error moves to
 the next model in `GEMINI_FALLBACK_MODELS` at once. Daily quotas reset at 00:00 Pacific Time.
-Exit codes: 0 ok, 1 error, 2 refused or bad input, 3 daily quota exhausted.
+Exit codes: 0 ok, 1 error, 2 refused or bad input, 3 daily quota exhausted, 4 job still running.
 
 ## Web UI (Phase 2)
 
