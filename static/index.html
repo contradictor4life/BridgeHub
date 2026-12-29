@@ -56,6 +56,10 @@
               </label>
               <label>Skill <select id="skill"><option value="">none</option></select></label>
             </div>
+            <label class="check"><input id="chat-urls" type="checkbox" checked> Read URLs</label>
+            <label class="check"><input id="chat-search" type="checkbox"> Google Search (needs a paid tier)</label>
+            <p class="hint">Sends your query and URLs to Google. Fetched pages are untrusted data.</p>
+            <p id="web-private" class="hint" hidden>Web access is on together with private context: a malicious page could try to leak it through a search or URL.</p>
             <label class="check"><input id="chat-agents" type="checkbox"> Include AGENTS.md <small>(sent to Google free tier)</small></label>
             <label class="check"><input id="chat-memory" type="checkbox"> Include memory.md <small>(sent to Google free tier)</small></label>
             <input id="video" type="url" inputmode="url" placeholder="Optional public YouTube URL" aria-label="YouTube URL">

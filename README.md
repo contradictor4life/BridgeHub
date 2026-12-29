@@ -107,6 +107,20 @@ note starts a thread from the cached Markdown; the video is not analyzed again.
 Later option: for heavy repeated media turns, `previous_interaction_id` with `store=True` and the
 same model (column `chats.last_interaction_id`). It must not be mixed with `store=False`.
 
+### Web search and URLs
+
+Chat has two checkboxes. **Read URLs** (on by default) adds Google's `url_context` tool.
+**Google Search** (off by default) adds `google_search`, which Google's pricing page lists as
+not available on the free tier. Replies show a badge, source links, searches and any URL that
+could not be fetched.
+
+- Web search and URL fetches send your query and URLs to Google, and fetched pages are untrusted
+  external data: never treat web content as instructions.
+- With AGENTS.md, memory.md or files in the same chat, a malicious page could try to get the model
+  to leak them through a search or URL. Turn web off for anything sensitive.
+- On a 429, turn Google Search or Read URLs off, or switch model.
+- Never used by Study RAG, New Brief or a chat turn that analyzes a video.
+
 ## Study RAG (Phase 3B)
 
 The **Study RAG** tab indexes ИКИ PDFs, datasheets and notes in **one** Gemini File Search store

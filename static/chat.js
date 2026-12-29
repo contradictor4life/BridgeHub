@@ -58,6 +58,49 @@ async function remember(suggestion) {
   chatStatus(`Saved to memory.md: ${data.added}`);
 }
 
+function webUrl(url) {
+  try {
+    return ["http:", "https:"].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
+function link(url, text) {
+  const node = element("a", text);
+  node.href = url;
+  node.target = "_blank";
+  node.rel = "noopener noreferrer";
+  return node;
+}
+
+// Titles, URLs and queries come from the web: they are only ever set as text.
+function webDetails(found) {
+  const box = element("div", "", "web");
+  if (found.used.length) {
+    const names = found.used.map((kind) => (kind === "search" ? "web search" : "URL context"));
+    box.append(element("p", `Used ${names.join(" + ")}`, "badge"));
+  }
+  const list = element("ul");
+  for (const source of found.sources.filter((s) => webUrl(s.url))) {
+    const item = element("li");
+    item.append(link(source.url, source.title));
+    list.append(item);
+  }
+  if (list.children.length) box.append(element("p", "Sources", "meta"), list);
+  if (found.queries.length) {
+    const searches = element("p", "Searched: ", "meta");
+    for (const query of found.queries) {
+      searches.append(link(`https://www.google.com/search?q=${encodeURIComponent(query)}`, query), " ");
+    }
+    box.append(searches);
+  }
+  for (const failure of found.failed) {
+    box.append(element("p", `Not fetched: ${failure.url} (${failure.reason})`, "warn"));
+  }
+  return box;
+}
+
 function bubble(message) {
   const box = element("div", "", `message ${message.role}`);
   const label = message.role === "user" ? "You" : message.model;
@@ -65,6 +108,7 @@ function bubble(message) {
   const body = element("div", "", "markdown");
   body.innerHTML = message.html; // escaped by the server (render.py)
   box.append(body);
+  if (message.grounding) box.append(webDetails(message.grounding));
   if (message.total_tokens != null) {
     const count = (n) => (n ?? 0).toLocaleString();
     box.append(element("p", `input ${count(message.input_tokens)} · output ${count(message.output_tokens)} · `
@@ -145,7 +189,7 @@ async function sendTurn(event) {
   const body = {
     text, model: $("model").value, thinking: $("chat-thinking").value, skill: $("skill").value,
     include_agents: $("chat-agents").checked, include_memory: $("chat-memory").checked,
-    video_url: $("video").value.trim(),
+    video_url: $("video").value.trim(), read_urls: $("chat-urls").checked, search: $("chat-search").checked,
   };
   $("send").disabled = true;
   try {
@@ -219,6 +263,10 @@ on("save-export", async () => {
   chatStatus(`Saved to ${data.path}`);
 });
 $("composer").addEventListener("submit", sendTurn);
+const privacyHint = () => {
+  $("web-private").hidden = !(($("chat-urls").checked || $("chat-search").checked) && ($("chat-agents").checked || $("chat-memory").checked));
+};
+for (const id of ["chat-urls", "chat-search", "chat-agents", "chat-memory"]) $(id).addEventListener("change", privacyHint);
 $("file").addEventListener("change", attach);
 
 document.body.classList.add("wide");

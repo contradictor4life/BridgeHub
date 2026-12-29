@@ -32,6 +32,8 @@ class Turn(BaseModel):
     video_url: str = Field("", max_length=500)
     reupload: bool = False
     private: bool = False
+    read_urls: bool = True  # url_context
+    search: bool = False  # google_search, not on the free tier
 
 
 class Memory(BaseModel):

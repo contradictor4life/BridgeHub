@@ -19,6 +19,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import web_tools
 import yt_brief
 from yt_brief import Stop
 
@@ -81,6 +82,10 @@ def database():
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.executescript(SCHEMA)
+    have = {row["name"] for row in connection.execute("PRAGMA table_info(messages)")}
+    for column, kind in (("web", "INTEGER NOT NULL DEFAULT 0"), ("grounding", "TEXT")):
+        if column not in have:  # a database made before web browsing was added
+            connection.execute(f"ALTER TABLE messages ADD COLUMN {column} {kind}")
     try:
         with connection:  # commits, or rolls back on an exception
             yield connection
@@ -185,6 +190,7 @@ def get_thread(chat_id: int) -> dict:
     for message in messages:
         message.pop("steps")
         message.pop("interaction_id")
+        message["grounding"] = json.loads(message["grounding"]) if message["grounding"] else None
         message["files"] = [f["name"] for f in files if f["message_id"] == message["id"]]
     return {
         "id": chat["id"],
@@ -342,7 +348,8 @@ def user_step(text: str, files, video: dict | None = None, seed: str | None = No
     return {"type": "user_input", "content": content}
 
 
-def build_input(chat, messages, files, model: str, new_text: str, new_files, video) -> list[dict]:
+def build_input(chat, messages, files, model: str, new_text: str, new_files, video,
+                web: int = 0) -> list[dict]:
     """Saved turns plus the new one. Raw steps (with thought signatures) only fit their own model."""
     steps, seed = [], chat["seed"]
     for message in messages:
@@ -353,7 +360,8 @@ def build_input(chat, messages, files, model: str, new_text: str, new_files, vid
             attached = [f for f in files if f["message_id"] == message["id"]]
             steps.append(user_step(text, attached, seed=seed))
             seed = None
-        elif message["steps"] and message["model"] == model:
+        # Tool steps are only valid with the same tools declared, so the web setting must match too.
+        elif message["steps"] and message["model"] == model and message["web"] == web:
             steps.extend(json.loads(message["steps"]))
         else:
             steps.append({"type": "model_output", "content": [{"type": "text", "text": message["text"]}]})
@@ -380,11 +388,12 @@ def dump_steps(interaction) -> str | None:
         return None
     return json.dumps([
         s.model_dump(mode="json", by_alias=True, exclude_none=True)
-        for s in steps if s.type in ("thought", "model_output")
+        for s in steps if s.type != "user_input"  # thoughts and tool steps carry signatures
     ])
 
 
-def save_reply(db, chat_id: int, model: str, thinking: str, interaction, keep_steps: bool) -> None:
+def save_reply(db, chat_id: int, model: str, thinking: str, interaction, keep_steps: bool,
+               web: int = 0) -> None:
     usage = getattr(interaction, "usage", None)
     counts = [getattr(usage, f"total_{n}tokens", None) for n in ("input_", "output_", "thought_", "")]
     text = (interaction.output_text or "").strip()
@@ -392,11 +401,11 @@ def save_reply(db, chat_id: int, model: str, thinking: str, interaction, keep_st
         text += f"\n\n> Response status: {interaction.status}. It may be cut off."
     db.execute(
         "INSERT INTO messages (chat_id, role, text, model, thinking, steps, input_tokens, "
-        "output_tokens, thought_tokens, total_tokens, created_at) "
-        "VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "output_tokens, thought_tokens, total_tokens, created_at, web, grounding) "
+        "VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (chat_id, text, model, thinking,
          dump_steps(interaction) if keep_steps and interaction.status == "completed" else None,
-         *counts, stamp()),
+         *counts, stamp(), web, json.dumps(web_tools.grounding(interaction)) if web else None),
     )
     db.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (stamp(), chat_id))
 
@@ -413,7 +422,8 @@ def no_output(interaction) -> Stop:
 
 def send(chat_id: int, text: str, *, model: str = "", thinking: str = "low", skill: str = "",
          include_agents: bool = False, include_memory: bool = False, video_url: str = "",
-         reupload: bool = False, private: bool = False, client=None, sleep=time.sleep) -> None:
+         reupload: bool = False, private: bool = False, read_urls: bool = True, search: bool = False,
+         client=None, sleep=time.sleep) -> None:
     """Send one turn. A failed turn saves nothing, so it can simply be sent again."""
     if private:
         raise Stop(yt_brief.PRIVATE_REFUSAL, 2, "private")
@@ -436,7 +446,11 @@ def send(chat_id: int, text: str, *, model: str = "", thinking: str = "low", ski
             "SELECT * FROM files WHERE chat_id = ? ORDER BY rowid", (chat_id,))]
     if any(m["pending"] for m in messages):
         raise Stop("A video turn is still running in this chat.", 2, "busy")
+    # Video analysis stays isolated from the web tools.
+    web = 0 if video else web_tools.URLS * read_urls | web_tools.SEARCH * search
     system = system_text(skill, include_agents, include_memory)
+    if web:
+        system += "\n\n" + web_tools.INSTRUCTION
     client = client_for(client)
 
     stale = [f for f in files if f["kind"] != "text" and f["file_uri"] and expired(f)]
@@ -455,11 +469,13 @@ def send(chat_id: int, text: str, *, model: str = "", thinking: str = "low", ski
     chain = list(dict.fromkeys([model, *env_list("BRIDGEHUB_CHAT_FALLBACKS", "")]))
     for candidate in chain:
         request = {
-            "input": build_input(chat, messages, files, candidate, text, new_files, video),
+            "input": build_input(chat, messages, files, candidate, text, new_files, video, web),
             "system_instruction": system,
             "generation_config": {"thinking_level": thinking},
             "store": bool(video),
         }
+        if web:
+            request["tools"] = web_tools.tools(web)
         if video:
             request["background"] = True  # requires store=True; deleted once the reply is saved
         else:
@@ -474,6 +490,9 @@ def send(chat_id: int, text: str, *, model: str = "", thinking: str = "low", ski
                     db.execute("UPDATE files SET expires_at = NULL WHERE chat_id = ?", (chat_id,))
                 raise Stop(f"Google no longer has an attached file. {stopped}", 2, "expired") from None
             if stopped.kind != "daily_quota" or candidate == chain[-1]:
+                if web and stopped.kind in ("daily_quota", "rate_limit"):
+                    hint = web_tools.SEARCH_HINT if web & web_tools.SEARCH else web_tools.URL_HINT
+                    raise Stop(f"{stopped}{hint}", stopped.code, stopped.kind) from None
                 raise
 
     running = bool(video) and interaction.status not in yt_brief.TERMINAL
@@ -490,7 +509,7 @@ def send(chat_id: int, text: str, *, model: str = "", thinking: str = "low", ski
         db.executemany("UPDATE files SET message_id = ? WHERE id = ?",
                        [(message_id, f["id"]) for f in new_files])
         if not running:
-            save_reply(db, chat_id, used, thinking, interaction, keep_steps=not video)
+            save_reply(db, chat_id, used, thinking, interaction, keep_steps=not video, web=web)
         if chat["title"] == "New chat":
             db.execute("UPDATE chats SET title = ? WHERE id = ?", (" ".join(text.split())[:60], chat_id))
     if video and not running:
@@ -592,6 +611,12 @@ def export_markdown(chat_id: int) -> str:
         else:
             parts.append(f"### Assistant ({message['model']}, {message['total_tokens']} tokens)")
         parts.append(message["text"])
+        found = message.get("grounding") or {}
+        if found.get("sources"):
+            parts.append("Web sources (untrusted):\n" + "\n".join(
+                f"* {' '.join(s['title'].split())}: {s['url']}" for s in found["sources"]))
+        if found.get("failed"):
+            parts.append("Not fetched:\n" + "\n".join(f"* {f['url']}: {f['reason']}" for f in found["failed"]))
     return "\n\n".join(parts) + "\n"
 
 

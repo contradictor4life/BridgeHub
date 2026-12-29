@@ -63,3 +63,7 @@ dialog { color: inherit; background: var(--bg); border: 1px solid var(--line); b
   #composer .row, #ask-form .row { grid-template-columns: 1fr 1fr; }
   #composer .row label:first-child, #ask-form .row label:first-child { grid-column: 1 / -1; }
 }
+.badge { display: inline-block; border: 1px solid var(--accent); border-radius: 999px; padding: 0 .6rem; font-size: .8rem; }
+.web ul { margin: 0; padding-left: 1.2rem; }
+.web a { color: var(--accent); }
+.web .warn { color: var(--bad); font-size: .875rem; }
